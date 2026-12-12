@@ -85,6 +85,20 @@ Android only lets an app act as a HID device while it is on screen, so the track
 
 A Samsung Galaxy A05 (Android 14) with a ThinkPad T470 on Omarchy. Some phone makers disable the Bluetooth HID device role; on those the app says so.
 
+## Stand
+
+A printable tilted stand for the Galaxy A05, in `stand/`:
+
+![The stand, in print orientation](docs/stand.png)
+
+| File | What |
+| --- | --- |
+| `base_a05.stl` | The stand, already oriented for printing (about 150 × 94 × 53 mm) |
+| `feet_tpu_x4.stl` | Four TPU feet, 60 × 12 × 3.8 mm |
+| `base_a05_PETG_P1S.3mf`, `feet_tpu_x4_P1S.3mf` | The same parts sliced for a Bambu Lab P1S, 0.2 mm layers |
+
+It is sized for the A05; other phones need their own.
+
 ## Build
 
 `build.sh` builds the APK with the Android SDK command-line tools and JDK 11 or 17, without Gradle:
