@@ -1,0 +1,3 @@
+# A phone running Padline (a Bluetooth HID device): let the logged-in user write
+# to its hidraw node, which is how the computer sends it the status strip.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="0005:*", PROGRAM="/usr/local/lib/padline/padline-match /sys%p", TAG+="uaccess"

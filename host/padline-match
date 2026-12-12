@@ -1,0 +1,5 @@
+#!/bin/sh
+# udev helper: succeeds when the hidraw device at sysfs path $1 is a phone
+# running Padline, told by its HID report descriptor. The descriptor is piped
+# because sysfs reports a size of 4096 for it, which cmp would take as different.
+cat "$1/device/report_descriptor" | cmp -s - /usr/local/lib/padline/descriptor.bin

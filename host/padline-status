@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Send the desktop's status to the phone running Padline.
+
+The phone is a Bluetooth HID device, so the computer can write to it through
+its hidraw node: one report per field, [report id 3][field][UTF-8 text]. The
+app draws them in a strip above the trackpad. Fields are sent when they change
+and all again every minute, which also covers the app restarting.
+"""
+import glob
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+
+# A Padline phone is recognised by its HID report descriptor, which is the same
+# on every phone (tools/descriptor.py writes the file from the app's source).
+DESCRIPTOR_FILES = ("/usr/local/lib/padline/descriptor.bin",
+                    os.path.join(os.path.dirname(os.path.realpath(__file__)), "descriptor.bin"))
+REPORT_ID = 3
+WORKSPACE, BATTERY, TITLE, ARTIST, PLAYING, THEME, TITLE_REST, BARS = 1, 2, 3, 4, 5, 6, 7, 8
+THEME_FILE = os.path.expanduser("~/.local/state/omarchy/current/theme/colors.toml")
+THEME_COLORS = ("accent", "bright_foreground", "dark_foreground", "red", "green", "yellow")
+MAX_TEXT = 38  # keeps a report inside the smallest Bluetooth HID packet
+SLOTS = 10  # Omarchy gives each monitor a block of ten workspaces
+
+CAVA_CONFIG = """[general]
+bars = 24
+framerate = 20
+autosens = 1
+
+[output]
+method = raw
+raw_target = /dev/stdout
+data_format = ascii
+ascii_max_range = 255
+bar_delimiter = 59
+frame_delimiter = 10
+
+[smoothing]
+noise_reduction = 60
+"""
+
+PLAYER_FILE = os.path.expanduser("~/.local/state/padline/last-player")
+DESCRIPTOR = b""
+wake = threading.Event()
+lock = threading.Lock()
+device = None
+last_player = None
+
+
+def run(*command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def hyprland_dir():
+    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    instances = sorted(glob.glob(f"{runtime}/hypr/*/.socket2.sock"), key=os.path.getmtime)
+    return os.path.dirname(instances[-1]) if instances else None
+
+
+def workspace():
+    directory = hyprland_dir()
+    if not directory:
+        return ""
+    os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = os.path.basename(directory)
+    try:
+        number = json.loads(run("hyprctl", "-j", "activeworkspace"))["id"]
+    except (ValueError, KeyError):
+        return ""
+    return str((number - 1) % SLOTS + 1) if number > 0 else ""
+
+
+def battery():
+    now = full = 0
+    charging = False
+    for supply in glob.glob("/sys/class/power_supply/BAT*"):
+        try:
+            now += int(open(f"{supply}/energy_now").read())
+            full += int(open(f"{supply}/energy_full").read())
+            charging = charging or open(f"{supply}/status").read().strip() == "Charging"
+        except (OSError, ValueError):
+            pass
+    if not full:
+        return ""
+    return f"{round(100 * now / full)}%" + (" +" if charging else "")
+
+
+def remember(player):
+    """Keep the last player across restarts, so a paused track can still be resumed from the phone."""
+    try:
+        os.makedirs(os.path.dirname(PLAYER_FILE), exist_ok=True)
+        with open(PLAYER_FILE, "w") as file:
+            file.write(player)
+    except OSError:
+        pass
+
+
+def media():
+    """Title, artist and whether it plays, from the player that is playing or last was."""
+    names = [line.split()[0] for line in run("busctl", "--user", "list").splitlines()
+             if line.startswith("org.mpris.MediaPlayer2.")]
+    global last_player
+    chosen = None
+    for name in names:
+        status = run("busctl", "--user", "get-property", name, "/org/mpris/MediaPlayer2",
+                     "org.mpris.MediaPlayer2.Player", "PlaybackStatus")
+        if "Playing" in status:
+            chosen = (name, True)
+            if name != last_player:
+                last_player = name
+                remember(name)
+            break
+    if not chosen:
+        # Nothing plays: stay on the player that last did, so a pause doesn't
+        # swap the strip to some other app's stale track.
+        if last_player not in names:
+            return "", "", "0"
+        chosen = (last_player, False)
+    try:
+        data = json.loads(run("busctl", "--user", "--json=short", "get-property", chosen[0],
+                              "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "Metadata"))["data"]
+    except (ValueError, KeyError):
+        return "", "", "0"
+    title = str(data.get("xesam:title", {}).get("data", ""))
+    artists = data.get("xesam:artist", {}).get("data", [])
+    artist = ", ".join(artists) if isinstance(artists, list) else str(artists)
+    return title, artist, "1" if chosen[1] else "0"
+
+
+def theme():
+    """The six theme colours the app draws with, as hex run together. Read each
+    time, so switching the Omarchy theme recolours the phone."""
+    colors = {}
+    try:
+        for line in open(THEME_FILE):
+            name, _, value = line.partition("=")
+            colors[name.strip()] = value.strip().strip('"').lstrip("#")
+    except OSError:
+        return ""
+    chosen = [colors.get(name, "") for name in THEME_COLORS]
+    return "".join(chosen) if all(len(color) == 6 for color in chosen) else ""
+
+
+def watch_hyprland():
+    """Wake the main loop the moment the workspace or the focused monitor changes."""
+    while True:
+        directory = hyprland_dir()
+        try:
+            with socket.socket(socket.AF_UNIX) as events:
+                events.connect(f"{directory}/.socket2.sock")
+                for line in events.makefile():
+                    if line.startswith(("workspace", "focusedmon")):
+                        wake.set()
+        except (OSError, TypeError):
+            pass
+        time.sleep(5)
+
+
+def phone():
+    for found in glob.glob("/sys/class/hidraw/hidraw*/device/report_descriptor"):
+        try:
+            if open(found, "rb").read() == DESCRIPTOR:
+                return "/dev/" + found.split("/")[4]
+        except OSError:
+            pass
+    return None
+
+
+def clip(text):
+    encoded = text.encode()[:MAX_TEXT]
+    return encoded.decode(errors="ignore").encode()
+
+
+def split(text):
+    """A long title goes in two reports; past that it ends in an ellipsis."""
+    head = clip(text).decode()
+    rest = text[len(head):]
+    tail = clip(rest).decode()
+    if len(tail) < len(rest):
+        tail = tail[:-1] + "…"
+    return head, tail
+
+
+def send(field, payload):
+    """Write one report to the phone. False when it has gone."""
+    global device
+    with lock:
+        if device is None:
+            return False
+        try:
+            os.write(device, bytes([REPORT_ID, field]) + payload)
+            return True
+        except OSError:
+            os.close(device)
+            device = None
+            return False
+
+
+def stream_bars():
+    """Feed the phone the audio spectrum from cava while it is connected."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    config = f"{runtime}/padline-cava.conf"
+    with open(config, "w") as file:
+        file.write(CAVA_CONFIG)
+    while True:
+        if device is None:
+            time.sleep(2)
+            continue
+        try:
+            cava = subprocess.Popen(["cava", "-p", config], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return  # no cava, no spectrum
+        last = None
+        try:
+            for line in cava.stdout:
+                try:
+                    frame = bytes(min(255, int(level)) for level in line.strip().strip(";").split(";") if level)
+                except ValueError:
+                    continue
+                # A paused player repeats the same silent frame; send it once.
+                if frame != last:
+                    if not send(BARS, frame):
+                        break
+                    last = frame
+        finally:
+            cava.kill()
+            cava.wait()
+        time.sleep(2)
+
+
+def main():
+    global device, DESCRIPTOR
+    for file in DESCRIPTOR_FILES:
+        if os.path.exists(file):
+            DESCRIPTOR = open(file, "rb").read()
+            break
+    else:
+        raise SystemExit("padline-status: descriptor.bin not found; run install.sh")
+    global last_player
+    try:
+        last_player = open(PLAYER_FILE).read().strip() or None
+    except OSError:
+        pass
+    threading.Thread(target=watch_hyprland, daemon=True).start()
+    threading.Thread(target=stream_bars, daemon=True).start()
+    sent = {}
+    sent_all = 0
+    while True:
+        if device is None:
+            path = phone()
+            try:
+                opened = os.open(path, os.O_WRONLY) if path else None
+            except OSError:
+                opened = None
+            if opened is None:
+                time.sleep(3)
+                continue
+            with lock:
+                device = opened
+            sent = {}
+
+        title, artist, playing = media()
+        title, title_rest = split(title)
+        fields = {WORKSPACE: workspace(), BATTERY: battery(), TITLE_REST: title_rest, TITLE: title,
+                  ARTIST: artist, PLAYING: playing, THEME: theme()}
+        if time.monotonic() - sent_all > 60:
+            sent = {}
+            sent_all = time.monotonic()
+        for field, text in fields.items():
+            if sent.get(field) != text:
+                if not send(field, clip(text)):
+                    break
+                sent[field] = text
+
+        wake.wait(3)
+        wake.clear()
+
+
+if __name__ == "__main__":
+    main()

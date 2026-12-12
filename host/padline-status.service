@@ -1,0 +1,11 @@
+[Unit]
+Description=Padline: send workspace, battery, theme and now-playing to the phone
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/padline-status
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
