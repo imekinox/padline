@@ -60,7 +60,6 @@ public class MainActivity extends Activity {
     }
     private int padWidth, padHeight;
     static final int REPORT_ID = 1;
-    static final int KEYBOARD_REPORT_ID = 2;
     static final int MEDIA_REPORT_ID = 4;
     static final int MEDIA_PLAY_PAUSE = 1, MEDIA_NEXT = 2, MEDIA_PREVIOUS = 4;
     // Sent by the computer, not by the phone: one status field per report, a
@@ -81,7 +80,6 @@ public class MainActivity extends Activity {
     // Tunable without a rebuild:
     //   adb shell am start -n io.github.imekinox.padline/.MainActivity --ei click_ms 70
     //   adb shell am start -n io.github.imekinox.padline/.MainActivity --ei brightness 60
-    //   adb shell am start -n io.github.imekinox.padline/.MainActivity --es mode mouse
     static final int BRIGHTNESS = 45;
     // With no computer to talk to (asleep, off, out of range) the screen only
     // has to show that it is waiting.
@@ -135,10 +133,6 @@ public class MainActivity extends Activity {
         if (ms > 0) {
             prefs.edit().putInt("click_ms", Math.min(ms, 300)).apply();
             click();
-        }
-        String mode = intent.getStringExtra("mode");
-        if ("mouse".equals(mode) || "touchpad".equals(mode)) {
-            prefs.edit().putString("mode", mode).apply();
         }
         int brightness = intent.getIntExtra("brightness", 0);
         if (brightness > 0) {
@@ -427,22 +421,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Press and release one key with its modifiers held. */
+    /**
+     * Mouse mode's swipe shortcuts used a keyboard that no longer fits in the
+     * descriptor beside the touchpad, so they do nothing now.
+     */
     void key(int modifiers, int key) {
-        if (!connected || hid == null || host == null) {
-            return;
-        }
-        try {
-            hid.sendReport(host, KEYBOARD_REPORT_ID, new byte[] { (byte) modifiers, 0, (byte) key, 0, 0, 0, 0, 0 });
-            hid.sendReport(host, KEYBOARD_REPORT_ID, new byte[8]);
-        } catch (SecurityException e) {
-            setConnected(false);
-        }
     }
 
-    /** True when the phone reports its touches as a touchpad; false when it turns them into mouse reports itself. */
+    /**
+     * Always, now: the descriptor has no room for the mouse the phone used to
+     * be, so the gesture engine in PadView that drove it is not reached.
+     */
     boolean touchpadMode() {
-        return !"mouse".equals(prefs.getString("mode", "touchpad"));
+        return true;
     }
 
     /**
@@ -454,26 +445,26 @@ public class MainActivity extends Activity {
         if (!connected || hid == null || host == null) {
             return;
         }
-        byte[] report = new byte[MAX_CONTACTS * 5 + 4];
         count = Math.min(count, MAX_CONTACTS);
-        for (int i = 0; i < count; i++) {
-            int x = Math.max(0, Math.min(padWidth - 1, Math.round(xs[i])));
-            int y = Math.max(0, Math.min(padHeight - 1, Math.round(ys[i])));
-            int at = i * 5;
-            report[at] = (byte) (1 | (touching[i] ? 2 : 0) | (ids[i] & 0x0F) << 2);
-            report[at + 1] = (byte) x;
-            report[at + 2] = (byte) (x >> 8);
-            report[at + 3] = (byte) y;
-            report[at + 4] = (byte) (y >> 8);
-        }
-        int time = (int) (SystemClock.uptimeMillis() * 10);  // in units of 100 microseconds
-        int at = MAX_CONTACTS * 5;
-        report[at] = (byte) time;
-        report[at + 1] = (byte) (time >> 8);
-        report[at + 2] = (byte) count;
-        report[at + 3] = (byte) (button ? 1 : 0);
+        int per = Descriptor.CONTACTS_PER_REPORT;
         try {
-            hid.sendReport(host, TOUCHPAD_REPORT_ID, report);
+            // Two contacts to a report; only the frame's first report carries the count.
+            for (int first = 0; first == 0 || first < count; first += per) {
+                byte[] report = new byte[per * 5 + 2];
+                for (int i = first; i < Math.min(count, first + per); i++) {
+                    int x = Math.max(0, Math.min(padWidth - 1, Math.round(xs[i])));
+                    int y = Math.max(0, Math.min(padHeight - 1, Math.round(ys[i])));
+                    int at = (i - first) * 5;
+                    report[at] = (byte) (1 | (touching[i] ? 2 : 0) | (ids[i] & 0x0F) << 2);
+                    report[at + 1] = (byte) x;
+                    report[at + 2] = (byte) (x >> 8);
+                    report[at + 3] = (byte) y;
+                    report[at + 4] = (byte) (y >> 8);
+                }
+                report[per * 5] = (byte) (first == 0 ? count : 0);
+                report[per * 5 + 1] = (byte) (button ? 1 : 0);
+                hid.sendReport(host, TOUCHPAD_REPORT_ID, report);
+            }
         } catch (SecurityException e) {
             setConnected(false);
         }
