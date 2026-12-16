@@ -7,7 +7,8 @@ cd "$(dirname "$0")/host"
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 1; }
 command -v cava >/dev/null || echo "cava not found: everything works except the audio spectrum"
 
-sudo install -Dm644 descriptor.bin /usr/local/lib/padline/descriptor.bin
+sudo install -Dm644 signature.bin /usr/local/lib/padline/signature.bin
+sudo rm -f /usr/local/lib/padline/descriptor.bin
 sudo install -Dm755 padline-match /usr/local/lib/padline/padline-match
 sudo install -Dm644 70-padline.rules /etc/udev/rules.d/70-padline.rules
 sudo udevadm control --reload

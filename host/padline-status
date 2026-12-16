@@ -14,10 +14,11 @@ import subprocess
 import threading
 import time
 
-# A Padline phone is recognised by its HID report descriptor, which is the same
-# on every phone (tools/descriptor.py writes the file from the app's source).
-DESCRIPTOR_FILES = ("/usr/local/lib/padline/descriptor.bin",
-                    os.path.join(os.path.dirname(os.path.realpath(__file__)), "descriptor.bin"))
+# A Padline phone is recognised by how its HID report descriptor ends: the
+# status collection, the same on every phone (tools/signature.py writes the
+# file from the app's source).
+SIGNATURE_FILES = ("/usr/local/lib/padline/signature.bin",
+                   os.path.join(os.path.dirname(os.path.realpath(__file__)), "signature.bin"))
 REPORT_ID = 3
 WORKSPACE, BATTERY, TITLE, ARTIST, PLAYING, THEME, TITLE_REST, BARS = 1, 2, 3, 4, 5, 6, 7, 8
 THEME_FILE = os.path.expanduser("~/.local/state/omarchy/current/theme/colors.toml")
@@ -43,7 +44,7 @@ noise_reduction = 60
 """
 
 PLAYER_FILE = os.path.expanduser("~/.local/state/padline/last-player")
-DESCRIPTOR = b""
+SIGNATURE = b"\0"
 wake = threading.Event()
 lock = threading.Lock()
 device = None
@@ -164,7 +165,7 @@ def watch_hyprland():
 def phone():
     for found in glob.glob("/sys/class/hidraw/hidraw*/device/report_descriptor"):
         try:
-            if open(found, "rb").read() == DESCRIPTOR:
+            if open(found, "rb").read().endswith(SIGNATURE):
                 return "/dev/" + found.split("/")[4]
         except OSError:
             pass
@@ -235,13 +236,13 @@ def stream_bars():
 
 
 def main():
-    global device, DESCRIPTOR
-    for file in DESCRIPTOR_FILES:
+    global device, SIGNATURE
+    for file in SIGNATURE_FILES:
         if os.path.exists(file):
-            DESCRIPTOR = open(file, "rb").read()
+            SIGNATURE = open(file, "rb").read()
             break
     else:
-        raise SystemExit("padline-status: descriptor.bin not found; run install.sh")
+        raise SystemExit("padline-status: signature.bin not found; run install.sh")
     global last_player
     try:
         last_player = open(PLAYER_FILE).read().strip() or None

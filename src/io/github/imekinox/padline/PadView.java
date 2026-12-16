@@ -75,6 +75,15 @@ class PadView extends View {
     private final Mark[] previous = new Mark[10];
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final float STRIP_DP = 58, MEDIA_SWIPE_DP = 48;
+    // Touchpad mode: the computer interprets the contacts, and the phone only
+    // watches for taps so it can answer them with a vibration and a ripple.
+    private final int[] contactIds = new int[MainActivity.MAX_CONTACTS];
+    private final boolean[] contactDown = new boolean[MainActivity.MAX_CONTACTS];
+    private final float[] contactX = new float[MainActivity.MAX_CONTACTS];
+    private final float[] contactY = new float[MainActivity.MAX_CONTACTS];
+    private long padDownAt;
+    private int padFingers;
+    private float padDownX, padDownY, padTravel;
     private boolean mediaTouch;
     private float mediaX;
     private byte[] bars = new byte[0];
@@ -120,6 +129,52 @@ class PadView extends View {
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         setKeepScreenOn(true);
+    }
+
+    private void touchpad(MotionEvent event, int action) {
+        boolean lifting = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP;
+        boolean cancelled = action == MotionEvent.ACTION_CANCEL;
+        int count = Math.min(event.getPointerCount(), MainActivity.MAX_CONTACTS);
+        for (int i = 0; i < count; i++) {
+            contactIds[i] = event.getPointerId(i);
+            contactDown[i] = !cancelled && !(lifting && i == event.getActionIndex());
+            contactX[i] = event.getX(i);
+            contactY[i] = event.getY(i);
+        }
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            padDownAt = event.getEventTime();
+            padFingers = 1;
+            padDownX = event.getX();
+            padDownY = event.getY();
+            padTravel = 0;
+        }
+        padFingers = Math.max(padFingers, event.getPointerCount());
+        padTravel = Math.max(padTravel,
+            (float) Math.hypot(event.getX() - padDownX, event.getY() - padDownY) / density);
+
+        boolean tap = action == MotionEvent.ACTION_UP
+            && event.getEventTime() - padDownAt < TAP_MS && padTravel < SLOP_DP;
+        if (tap && padFingers == 1 && padDownX > getWidth() * (1 - CORNER_WIDTH)
+                && padDownY > getHeight() * (1 - CORNER_HEIGHT)) {
+            // A tap in the bottom right corner is a right click: press the pad's
+            // button while the finger is still down there, which the computer
+            // reads as a click in the right button area and not as a tap.
+            contactDown[0] = true;
+            activity.contacts(count, contactIds, contactDown, contactX, contactY, true);
+            activity.contacts(count, contactIds, contactDown, contactX, contactY, false);
+            contactDown[0] = false;
+        }
+        activity.contacts(count, contactIds, contactDown, contactX, contactY, false);
+
+        if (tap && padFingers <= 3) {
+            boolean corner = padFingers == 1 && padDownX > getWidth() * (1 - CORNER_WIDTH)
+                && padDownY > getHeight() * (1 - CORNER_HEIGHT);
+            mark(ripples, fingerX, fingerY, padFingers == 3 ? MainActivity.BUTTON_MIDDLE
+                : padFingers == 2 || corner ? MainActivity.BUTTON_RIGHT : MainActivity.BUTTON_LEFT);
+            activity.click();
+            invalidate();
+        }
     }
 
     void setBars(byte[] levels) {
@@ -411,6 +466,11 @@ class PadView extends View {
             int index = action == MotionEvent.ACTION_MOVE ? 0 : event.getActionIndex();
             fingerX = event.getX(index);
             fingerY = event.getY(index);
+        }
+
+        if (activity.touchpadMode()) {
+            touchpad(event, action);
+            return true;
         }
 
         switch (event.getActionMasked()) {

@@ -18,6 +18,8 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationAttributes;
@@ -40,81 +42,23 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     static final String TAG = "Padline";
 
-    // Report 1 (mouse): three buttons, relative X, Y, wheel and horizontal pan, one byte each.
-    // Report 2 (keyboard): modifiers, a reserved byte and six keys, for the swipe shortcuts.
-    // Report 3 (vendor, output): the status the computer sends back.
-    // Report 4 (consumer): play/pause, next and previous track, one bit each.
-    // The computer recognises the phone by these exact bytes (host/descriptor.bin,
-    // written by tools/descriptor.py), so regenerate that file after changing them.
-    static final byte[] DESCRIPTOR = {
-        0x05, 0x01,                    // Usage Page (Generic Desktop)
-        0x09, 0x02,                    // Usage (Mouse)
-        (byte) 0xA1, 0x01,             // Collection (Application)
-        (byte) 0x85, 0x01,             //   Report ID (1)
-        0x09, 0x01,                    //   Usage (Pointer)
-        (byte) 0xA1, 0x00,             //   Collection (Physical)
-        0x05, 0x09,                    //     Usage Page (Buttons)
-        0x19, 0x01, 0x29, 0x03,        //     Usage Min 1, Max 3
-        0x15, 0x00, 0x25, 0x01,        //     Logical Min 0, Max 1
-        (byte) 0x95, 0x03, 0x75, 0x01, //     3 x 1 bit
-        (byte) 0x81, 0x02,             //     Input (Data, Var, Abs)
-        (byte) 0x95, 0x01, 0x75, 0x05, //     1 x 5 bits of padding
-        (byte) 0x81, 0x03,             //     Input (Const)
-        0x05, 0x01,                    //     Usage Page (Generic Desktop)
-        0x09, 0x30, 0x09, 0x31,        //     Usage X, Y
-        0x09, 0x38,                    //     Usage Wheel
-        0x15, (byte) 0x81, 0x25, 0x7F, //     Logical Min -127, Max 127
-        0x75, 0x08, (byte) 0x95, 0x03, //     3 x 8 bits
-        (byte) 0x81, 0x06,             //     Input (Data, Var, Rel)
-        0x05, 0x0C,                    //     Usage Page (Consumer)
-        0x0A, 0x38, 0x02,              //     Usage (AC Pan)
-        0x15, (byte) 0x81, 0x25, 0x7F, //     Logical Min -127, Max 127
-        0x75, 0x08, (byte) 0x95, 0x01, //     1 x 8 bits
-        (byte) 0x81, 0x06,             //     Input (Data, Var, Rel)
-        (byte) 0xC0,                   //   End Collection
-        (byte) 0xC0,                   // End Collection
+    static final int TOUCHPAD_REPORT_ID = Descriptor.TOUCHPAD_REPORT_ID;
+    static final int TOUCHPAD_FEATURE_ID = Descriptor.TOUCHPAD_FEATURE_ID;
+    static final int MAX_CONTACTS = Descriptor.MAX_CONTACTS;
 
-        0x05, 0x01,                    // Usage Page (Generic Desktop)
-        0x09, 0x06,                    // Usage (Keyboard)
-        (byte) 0xA1, 0x01,             // Collection (Application)
-        (byte) 0x85, 0x02,             //   Report ID (2)
-        0x05, 0x07,                    //   Usage Page (Keyboard)
-        0x19, (byte) 0xE0, 0x29, (byte) 0xE7, // Usage Min Left Ctrl, Max Right GUI
-        0x15, 0x00, 0x25, 0x01,        //   Logical Min 0, Max 1
-        0x75, 0x01, (byte) 0x95, 0x08, //   8 x 1 bit of modifiers
-        (byte) 0x81, 0x02,             //   Input (Data, Var, Abs)
-        (byte) 0x95, 0x01, 0x75, 0x08, //   1 reserved byte
-        (byte) 0x81, 0x01,             //   Input (Const)
-        (byte) 0x95, 0x06, 0x75, 0x08, //   6 x 8 bits of keys
-        0x15, 0x00, 0x25, 0x65,        //   Logical Min 0, Max 101
-        0x19, 0x00, 0x29, 0x65,        //   Usage Min 0, Max 101
-        (byte) 0x81, 0x00,             //   Input (Data, Array)
-        (byte) 0xC0,                   // End Collection
-
-        0x05, 0x0C,                    // Usage Page (Consumer)
-        0x09, 0x01,                    // Usage (Consumer Control)
-        (byte) 0xA1, 0x01,             // Collection (Application)
-        (byte) 0x85, 0x04,             //   Report ID (4)
-        0x15, 0x00, 0x25, 0x01,        //   Logical Min 0, Max 1
-        0x75, 0x01, (byte) 0x95, 0x03, //   3 x 1 bit
-        0x09, (byte) 0xCD,             //   Usage (Play/Pause)
-        0x09, (byte) 0xB5,             //   Usage (Scan Next Track)
-        0x09, (byte) 0xB6,             //   Usage (Scan Previous Track)
-        (byte) 0x81, 0x02,             //   Input (Data, Var, Abs)
-        (byte) 0x95, 0x05,             //   5 bits of padding
-        (byte) 0x81, 0x01,             //   Input (Const)
-        (byte) 0xC0,                   // End Collection
-
-        0x06, 0x00, (byte) 0xFF,       // Usage Page (Vendor 0xFF00)
-        0x09, 0x01,                    // Usage (1)
-        (byte) 0xA1, 0x01,             // Collection (Application)
-        (byte) 0x85, 0x03,             //   Report ID (3)
-        0x09, 0x01,                    //   Usage (1)
-        0x15, 0x00, 0x26, (byte) 0xFF, 0x00, // Logical Min 0, Max 255
-        0x75, 0x08, (byte) 0x95, 0x28, //   40 x 8 bits
-        (byte) 0x91, 0x02,             //   Output (Data, Var, Abs)
-        (byte) 0xC0                    // End Collection
-    };
+    /** Everything the phone can be: the mouse and keys of mouse mode, the touchpad, and the status channel. */
+    private byte[] descriptor() {
+        DisplayMetrics metrics = new DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+        boolean wide = metrics.widthPixels >= metrics.heightPixels;
+        padWidth = Math.max(metrics.widthPixels, metrics.heightPixels);
+        padHeight = Math.min(metrics.widthPixels, metrics.heightPixels);
+        float alongDpi = wide ? metrics.xdpi : metrics.ydpi;
+        float acrossDpi = wide ? metrics.ydpi : metrics.xdpi;
+        return Descriptor.build(padWidth - 1, padHeight - 1,
+            Math.round(padWidth / alongDpi * 254), Math.round(padHeight / acrossDpi * 254));
+    }
+    private int padWidth, padHeight;
     static final int REPORT_ID = 1;
     static final int KEYBOARD_REPORT_ID = 2;
     static final int MEDIA_REPORT_ID = 4;
@@ -137,6 +81,7 @@ public class MainActivity extends Activity {
     // Tunable without a rebuild:
     //   adb shell am start -n io.github.imekinox.padline/.MainActivity --ei click_ms 70
     //   adb shell am start -n io.github.imekinox.padline/.MainActivity --ei brightness 60
+    //   adb shell am start -n io.github.imekinox.padline/.MainActivity --es mode mouse
     static final int BRIGHTNESS = 45;
     // With no computer to talk to (asleep, off, out of range) the screen only
     // has to show that it is waiting.
@@ -190,6 +135,10 @@ public class MainActivity extends Activity {
         if (ms > 0) {
             prefs.edit().putInt("click_ms", Math.min(ms, 300)).apply();
             click();
+        }
+        String mode = intent.getStringExtra("mode");
+        if ("mouse".equals(mode) || "touchpad".equals(mode)) {
+            prefs.edit().putString("mode", mode).apply();
         }
         int brightness = intent.getIntExtra("brightness", 0);
         if (brightness > 0) {
@@ -300,7 +249,7 @@ public class MainActivity extends Activity {
 
     private void register() {
         BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings(
-            "Padline", "Phone trackpad", "Padline", BluetoothHidDevice.SUBCLASS1_COMBO, DESCRIPTOR);
+            "Padline", "Phone trackpad", "Padline", BluetoothHidDevice.SUBCLASS1_COMBO, descriptor());
         try {
             if (!hid.registerApp(sdp, null, null, getMainExecutor(), callback)) {
                 pad.setStatus(say("This phone can't act as a Bluetooth mouse",
@@ -352,7 +301,12 @@ public class MainActivity extends Activity {
 
         @Override
         public void onGetReport(BluetoothDevice device, byte type, byte id, int size) {
-            hid.replyReport(device, type, id, new byte[5]);
+            if (id == TOUCHPAD_FEATURE_ID) {
+                // Five contacts at most, and pad type 0: a clickpad.
+                hid.replyReport(device, type, id, new byte[] { MAX_CONTACTS });
+            } else {
+                hid.replyReport(device, type, id, new byte[5]);
+            }
         }
     };
 
@@ -481,6 +435,45 @@ public class MainActivity extends Activity {
         try {
             hid.sendReport(host, KEYBOARD_REPORT_ID, new byte[] { (byte) modifiers, 0, (byte) key, 0, 0, 0, 0, 0 });
             hid.sendReport(host, KEYBOARD_REPORT_ID, new byte[8]);
+        } catch (SecurityException e) {
+            setConnected(false);
+        }
+    }
+
+    /** True when the phone reports its touches as a touchpad; false when it turns them into mouse reports itself. */
+    boolean touchpadMode() {
+        return !"mouse".equals(prefs.getString("mode", "touchpad"));
+    }
+
+    /**
+     * Report the contacts on the pad: for each, its id, whether it still touches,
+     * and where, in view pixels. One that has just lifted is reported once more as
+     * not touching.
+     */
+    void contacts(int count, int[] ids, boolean[] touching, float[] xs, float[] ys, boolean button) {
+        if (!connected || hid == null || host == null) {
+            return;
+        }
+        byte[] report = new byte[MAX_CONTACTS * 5 + 4];
+        count = Math.min(count, MAX_CONTACTS);
+        for (int i = 0; i < count; i++) {
+            int x = Math.max(0, Math.min(padWidth - 1, Math.round(xs[i])));
+            int y = Math.max(0, Math.min(padHeight - 1, Math.round(ys[i])));
+            int at = i * 5;
+            report[at] = (byte) (1 | (touching[i] ? 2 : 0) | (ids[i] & 0x0F) << 2);
+            report[at + 1] = (byte) x;
+            report[at + 2] = (byte) (x >> 8);
+            report[at + 3] = (byte) y;
+            report[at + 4] = (byte) (y >> 8);
+        }
+        int time = (int) (SystemClock.uptimeMillis() * 10);  // in units of 100 microseconds
+        int at = MAX_CONTACTS * 5;
+        report[at] = (byte) time;
+        report[at + 1] = (byte) (time >> 8);
+        report[at + 2] = (byte) count;
+        report[at + 3] = (byte) (button ? 1 : 0);
+        try {
+            hid.sendReport(host, TOUCHPAD_REPORT_ID, report);
         } catch (SecurityException e) {
             setConnected(false);
         }
