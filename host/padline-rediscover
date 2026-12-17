@@ -1,0 +1,27 @@
+#!/bin/bash
+# Make the computer ask the phone again what it is. BlueZ keeps the first
+# description it got, so this is needed after Padline's description changes
+# (an update, or another trackpad app used before it) and when the phone
+# stops connecting after its Bluetooth restarted.
+#
+# Usage: sudo padline-rediscover <phone's Bluetooth address>
+# Restarts Bluetooth, so other devices drop for a few seconds.
+set -euo pipefail
+mac=${1:?usage: sudo padline-rediscover AA:BB:CC:DD:EE:FF}
+mac=${mac^^}
+found=0
+systemctl stop bluetooth
+for adapter in /var/lib/bluetooth/*/; do
+  if [[ -f $adapter$mac/info ]]; then
+    found=1
+    # Forget that it is a HID device, and the cached record that says how.
+    sed -i -E '/^Services=/ s/00001124-0000-1000-8000-00805f9b34fb;?//' "$adapter$mac/info"
+    [[ -f ${adapter}cache/$mac ]] && sed -i -E '/^0x[0-9a-fA-F]+=.*191124/Id' "${adapter}cache/$mac"
+  fi
+done
+systemctl start bluetooth
+if (( ! found )); then
+  echo "No paired device $mac" >&2
+  exit 1
+fi
+echo "Now, with Padline open on the phone:  bluetoothctl disconnect $mac; bluetoothctl connect $mac"
