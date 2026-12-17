@@ -14,19 +14,22 @@ final class Descriptor {
     static final int CONTACTS_PER_REPORT = 2;
 
     // Report 3 (vendor, output): the status the computer sends back.
-    // Report 4 (consumer): play/pause, next and previous track, one bit each.
+    // Report 4 (consumer): play/pause, next and previous track and the strip's action, one bit each.
     private static final byte[] MEDIA_COLLECTION = {
         0x05, 0x0C,                    // Usage Page (Consumer)
         0x09, 0x01,                    // Usage (Consumer Control)
         (byte) 0xA1, 0x01,             // Collection (Application)
         (byte) 0x85, 0x04,             //   Report ID (4)
         0x15, 0x00, 0x25, 0x01,        //   Logical Min 0, Max 1
-        0x75, 0x01, (byte) 0x95, 0x03, //   3 x 1 bit
+        0x75, 0x01, (byte) 0x95, 0x04, //   4 x 1 bit
         0x09, (byte) 0xCD,             //   Usage (Play/Pause)
         0x09, (byte) 0xB5,             //   Usage (Scan Next Track)
         0x09, (byte) 0xB6,             //   Usage (Scan Previous Track)
+        0x09, 0x00,                    //   Usage (Unassigned): the strip's double tap, which
+                                       //   means nothing to the computer itself; padline-status
+                                       //   reads it from the raw reports and runs your command
         (byte) 0x81, 0x02,             //   Input (Data, Var, Abs)
-        (byte) 0x95, 0x05,             //   5 bits of padding
+        (byte) 0x95, 0x04,             //   4 bits of padding
         (byte) 0x81, 0x01,             //   Input (Const)
         (byte) 0xC0,                   // End Collection
     };

@@ -57,8 +57,13 @@ class PadView extends View {
 
     // The status strip the computer fills in, one field per report.
     static final int FIELD_WORKSPACE = 1, FIELD_BATTERY = 2, FIELD_TITLE = 3, FIELD_ARTIST = 4, FIELD_PLAYING = 5;
-    static final int FIELD_THEME = 6, FIELD_TITLE_REST = 7, FIELD_BARS = 8;
-    private final String[] fields = { "", "", "", "", "", "", "", "" };
+    static final int FIELD_THEME = 6, FIELD_TITLE_REST = 7, FIELD_BARS = 8, FIELD_VOLUME = 9;
+    private final String[] fields = { "", "", "", "", "", "", "", "", "", "" };
+    private final SimpleDateFormat day = new SimpleDateFormat("d MMM", Locale.getDefault());
+    // A tap on the strip waits this long for a second one before it plays or pauses.
+    private static final long DOUBLE_TAP_MS = 280;
+    private final Runnable playPause = this::playPause;
+    private boolean tapPending;
     private final Runnable tick = this::invalidate;
 
     // The surface reacts to touch: a trail that fades behind each finger and
@@ -175,6 +180,10 @@ class PadView extends View {
             activity.click();
             invalidate();
         }
+    }
+
+    private void playPause() {
+        activity.media(MainActivity.MEDIA_PLAY_PAUSE);
     }
 
     void setBars(byte[] levels) {
@@ -332,7 +341,11 @@ class PadView extends View {
         text.setTextAlign(Paint.Align.RIGHT);
         String time = clock.format(new Date());
         canvas.drawText(time, right, baseline, text);
-        right -= text.measureText(time) + 22 * density;
+        right -= text.measureText(time) + 12 * density;
+        paint(regular, dim, 15);
+        String date = day.format(new Date()).replace(".", "");
+        canvas.drawText(date, right, baseline, text);
+        right -= text.measureText(date) + 22 * density;
 
         int level = batteryLevel();
         if (level >= 0) {
@@ -344,6 +357,20 @@ class PadView extends View {
             // Nerd Font battery glyphs, empty to full, and the bolt while charging.
             String glyph = charging ? "\uF0E7" : String.valueOf((char) (0xF244 - Math.min(4, (level + 12) / 25)));
             paint(regular, charging ? accent : level <= 15 ? red : level <= 30 ? yellow : green, 16);
+            canvas.drawText(glyph, right, baseline, text);
+            right -= text.measureText(glyph) + 22 * density;
+        }
+
+        // Before the battery, the computer's volume.
+        String volume = fields[FIELD_VOLUME].replaceAll("[^0-9]", "");
+        if (!volume.isEmpty()) {
+            boolean muted = fields[FIELD_VOLUME].contains("m");
+            paint(regular, muted ? dim : foreground, 15);
+            String percent = volume + "%";
+            canvas.drawText(percent, right, baseline, text);
+            right -= text.measureText(percent) + 10 * density;
+            String glyph = muted ? "\uF026" : Integer.parseInt(volume) < 34 ? "\uF027" : "\uF028";
+            paint(regular, muted ? dim : accent, 16);
             canvas.drawText(glyph, right, baseline, text);
             right -= text.measureText(glyph) + 22 * density;
         }
@@ -444,8 +471,18 @@ class PadView extends View {
                 float across = event.getX() - mediaX;
                 boolean swipe = Math.abs(across) > MEDIA_SWIPE_DP * density;
                 if (swipe || event.getEventTime() - event.getDownTime() < 400) {
-                    activity.media(!swipe ? MainActivity.MEDIA_PLAY_PAUSE
-                        : across > 0 ? MainActivity.MEDIA_NEXT : MainActivity.MEDIA_PREVIOUS);
+                    if (swipe) {
+                        activity.media(across > 0 ? MainActivity.MEDIA_NEXT : MainActivity.MEDIA_PREVIOUS);
+                    } else if (tapPending) {
+                        // The second tap of two: your own action instead of play or pause.
+                        removeCallbacks(playPause);
+                        tapPending = false;
+                        activity.media(MainActivity.MEDIA_ACTION);
+                    } else {
+                        tapPending = true;
+                        postDelayed(playPause, DOUBLE_TAP_MS);
+                        postDelayed(() -> tapPending = false, DOUBLE_TAP_MS);
+                    }
                     mark(ripples, event.getX(), event.getY(), MainActivity.BUTTON_MIDDLE);
                     activity.click();
                     invalidate();

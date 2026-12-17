@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
     private int padWidth, padHeight;
     static final int REPORT_ID = 1;
     static final int MEDIA_REPORT_ID = 4;
-    static final int MEDIA_PLAY_PAUSE = 1, MEDIA_NEXT = 2, MEDIA_PREVIOUS = 4;
+    static final int MEDIA_PLAY_PAUSE = 1, MEDIA_NEXT = 2, MEDIA_PREVIOUS = 4, MEDIA_ACTION = 8;
     // Sent by the computer, not by the phone: one status field per report, a
     // field number followed by UTF-8 text or, for the spectrum, raw levels
     // (see host/padline-status).
