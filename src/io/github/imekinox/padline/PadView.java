@@ -2,8 +2,10 @@ package io.github.imekinox.padline;
 
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
@@ -89,10 +91,21 @@ class PadView extends View {
     private long padDownAt;
     private int padFingers;
     private float padDownX, padDownY, padTravel;
+    // The pull-down list: up to fifteen entries the computer names, shown in two
+    // columns over the pad. Picking one tells the computer its position.
+    static final int FIELD_MENU_ITEM = 10, FIELD_MENU_COUNT = 11, MENU_MAX = 15;
+    private final String[] menu = new String[MENU_MAX];
+    private int menuCount;
+    private boolean menuOpen;
+    private float mediaY;
     private boolean mediaTouch;
     private float mediaX;
     private byte[] bars = new byte[0];
     private float[] shown = new float[0];
+    private float[] peaks = new float[0];
+    private LinearGradient spectrumUp, spectrumDown;
+    private int spectrumFor;
+    private float spectrumMiddle;
     private float fingerX, fingerY;
     private int phoneBattery = -1;
     private boolean phoneCharging;
@@ -182,6 +195,51 @@ class PadView extends View {
         }
     }
 
+    void setMenuItem(int index, String label) {
+        if (index >= 0 && index < MENU_MAX) {
+            menu[index] = label;
+            invalidate();
+        }
+    }
+
+    void setMenuCount(int count) {
+        menuCount = Math.max(0, Math.min(MENU_MAX, count));
+        if (menuCount == 0) {
+            menuOpen = false;
+        }
+        invalidate();
+    }
+
+    private RectF menuCell(int index) {
+        float margin = 24 * density, gap = 10 * density;
+        float top = (STRIP_DP + 14) * density;
+        int rows = (menuCount + 1) / 2;
+        float height = Math.min(56 * density, (getHeight() - top - 16 * density - gap * (rows - 1)) / rows);
+        float width = (getWidth() - 2 * margin - gap) / 2;
+        float left = margin + (index % 2) * (width + gap);
+        float y = top + (index / 2) * (height + gap);
+        return new RectF(left, y, left + width, y + height);
+    }
+
+    private void drawMenu(Canvas canvas) {
+        fill.setColor(Color.BLACK);
+        fill.setAlpha(225);
+        canvas.drawRect(0, STRIP_DP * density + 2 * density, getWidth(), getHeight(), fill);
+        String playing = fields[FIELD_TITLE] + fields[FIELD_TITLE_REST];
+        for (int i = 0; i < menuCount; i++) {
+            RectF cell = menuCell(i);
+            String label = menu[i] == null ? "" : menu[i];
+            boolean current = !label.isEmpty() && playing.startsWith(label);
+            fill.setColor(current ? accent : muted);
+            fill.setAlpha(255);
+            canvas.drawRoundRect(cell, 10 * density, 10 * density, fill);
+            paint(current ? bold : regular, current ? Color.BLACK : bright, 15);
+            text.setTextAlign(Paint.Align.LEFT);
+            canvas.drawText(TextUtils.ellipsize(label, text, cell.width() - 32 * density, TextUtils.TruncateAt.END).toString(),
+                cell.left + 16 * density, cell.centerY() + 5 * density, text);
+        }
+    }
+
     private void playPause() {
         activity.media(MainActivity.MEDIA_PLAY_PAUSE);
     }
@@ -211,24 +269,64 @@ class PadView extends View {
         long now = SystemClock.uptimeMillis();
         boolean moving = false;
 
-        // Spectrum along the bottom edge, easing toward each new frame.
+        // Spectrum: bars growing up from the middle of the pad, bass at the centre
+        // and treble toward both edges, fading to nothing at their tips; a peak
+        // mark rides each one, and a dimmer copy below is their reflection.
         if (shown.length != bars.length) {
             shown = new float[bars.length];
+            peaks = new float[bars.length];
         }
         if (bars.length > 0) {
-            float slot = getWidth() / (float) bars.length;
-            float tallest = getHeight() * 0.42f;
-            fill.setColor(accent);
-            fill.setAlpha(70);
-            for (int i = 0; i < bars.length; i++) {
+            float top = STRIP_DP * density;
+            float middle = (top + getHeight()) / 2;
+            float tallest = (getHeight() - top) * 0.44f;
+            if (spectrumUp == null || spectrumFor != accent || spectrumMiddle != middle) {
+                int clear = accent & 0x00FFFFFF;
+                spectrumUp = new LinearGradient(0, middle, 0, middle - tallest,
+                    new int[] { 0xE6000000 | clear, 0x8C000000 | (blend(accent, bright, 0.5f) & 0x00FFFFFF), clear },
+                    new float[] { 0, 0.55f, 1 }, Shader.TileMode.CLAMP);
+                spectrumDown = new LinearGradient(0, middle, 0, middle + tallest * 0.7f,
+                    0x59000000 | clear, clear, Shader.TileMode.CLAMP);
+                spectrumFor = accent;
+                spectrumMiddle = middle;
+            }
+            int count = bars.length;
+            float slot = getWidth() / (float) (count * 2);
+            float half = slot * 0.21f;
+            float gap = 1.5f * density;
+            boolean any = false;
+            for (int i = 0; i < count; i++) {
                 shown[i] += ((bars[i] & 0xFF) - shown[i]) * 0.35f;
-                if (shown[i] < 0.5f) {
-                    continue;
-                }
+                peaks[i] = Math.max(shown[i], peaks[i] - 2.2f);
+                any |= peaks[i] >= 0.5f;
+            }
+            if (any) {
                 moving = true;
-                float height = shown[i] / 255f * tallest;
-                box.set(i * slot + slot * 0.18f, getHeight() - height, (i + 1) * slot - slot * 0.18f, getHeight() + 8 * density);
-                canvas.drawRoundRect(box, 6 * density, 6 * density, fill);
+                for (int side = 0; side < 2; side++) {
+                    for (int i = 0; i < count; i++) {
+                        float x = getWidth() / 2f + (side == 0 ? -(i + 0.5f) : i + 0.5f) * slot;
+                        float height = Math.max(density, shown[i] / 255f * tallest);
+                        fill.setAlpha(255);
+                        fill.setShader(spectrumUp);
+                        box.set(x - half, middle - gap - height, x + half, middle - gap);
+                        canvas.drawRoundRect(box, half, half, fill);
+                        fill.setShader(spectrumDown);
+                        box.set(x - half, middle + gap, x + half, middle + gap + height * 0.7f);
+                        canvas.drawRoundRect(box, half, half, fill);
+                        fill.setShader(null);
+                        if (peaks[i] > shown[i] + 3) {
+                            float peak = middle - gap - peaks[i] / 255f * tallest;
+                            fill.setColor(bright);
+                            fill.setAlpha(150);
+                            canvas.drawRect(x - half, peak - 1.5f * density, x + half, peak, fill);
+                        }
+                    }
+                }
+                // The line they stand on.
+                fill.setShader(null);
+                fill.setColor(accent);
+                fill.setAlpha(60);
+                canvas.drawRect(0, middle - gap / 2, getWidth(), middle + gap / 2, fill);
             }
         }
 
@@ -405,6 +503,10 @@ class PadView extends View {
         fill.setColor(muted);
         canvas.drawRect(margin, STRIP_DP * density, getWidth() - margin, STRIP_DP * density + Math.max(1, density), fill);
 
+        if (menuOpen) {
+            drawMenu(canvas);
+        }
+
         // Keep the clock moving.
         removeCallbacks(tick);
         postDelayed(tick, 20000);
@@ -459,18 +561,42 @@ class PadView extends View {
 
         int action = event.getActionMasked();
 
+        if (menuOpen) {
+            // The list has the whole pad: a tap picks an entry, a tap anywhere else closes it.
+            if (action == MotionEvent.ACTION_UP) {
+                for (int i = 0; i < menuCount; i++) {
+                    if (menuCell(i).contains(event.getX(), event.getY())) {
+                        activity.media((i + 1) << 4);
+                        mark(ripples, event.getX(), event.getY(), MainActivity.BUTTON_MIDDLE);
+                        activity.click();
+                        break;
+                    }
+                }
+                menuOpen = false;
+                invalidate();
+            }
+            return true;
+        }
+
         // A touch that starts on the strip while something is playing controls
         // the music instead of the pointer: tap to play or pause, swipe right
         // for the next track, left for the previous one.
         if (action == MotionEvent.ACTION_DOWN) {
             mediaTouch = event.getY() < STRIP_DP * density && !fields[FIELD_TITLE].isEmpty();
             mediaX = event.getX();
+            mediaY = event.getY();
         }
         if (mediaTouch) {
             if (action == MotionEvent.ACTION_UP) {
                 float across = event.getX() - mediaX;
                 boolean swipe = Math.abs(across) > MEDIA_SWIPE_DP * density;
-                if (swipe || event.getEventTime() - event.getDownTime() < 400) {
+                if (menuCount > 0 && event.getY() - mediaY > MEDIA_SWIPE_DP * density
+                        && event.getY() - mediaY > Math.abs(across)) {
+                    // Pulled down from the strip: the computer's list drops open.
+                    menuOpen = true;
+                    activity.click();
+                    invalidate();
+                } else if (swipe || event.getEventTime() - event.getDownTime() < 400) {
                     if (swipe) {
                         activity.media(across > 0 ? MainActivity.MEDIA_NEXT : MainActivity.MEDIA_PREVIOUS);
                     } else if (tapPending) {

@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""A Padline menu of cliamp's favorites: pick one on the phone and it plays.
+
+Install as ~/.config/padline/menu (executable).
+"""
+import os
+import shlex
+import tomllib
+import urllib.parse
+
+path = os.path.expanduser("~/.config/cliamp/favorites.toml")
+try:
+    entries = tomllib.load(open(path, "rb")).get("entry", [])
+except (OSError, tomllib.TOMLDecodeError):
+    entries = []
+for entry in entries:
+    title, target = entry.get("title", ""), entry.get("path", "")
+    if not title or not target:
+        continue
+    # Radio titles end in " [128k] · Country"; the name is enough on the phone.
+    label = title.split(" [")[0].replace("\t", " ")
+    link = "cliamp://play?url=" + urllib.parse.quote(target, safe="")
+    print(f"{label}\tcliamp open {shlex.quote(link)}")

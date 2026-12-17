@@ -22,6 +22,11 @@ SIGNATURE_FILES = ("/usr/local/lib/padline/signature.bin",
 REPORT_ID = 3
 WORKSPACE, BATTERY, TITLE, ARTIST, PLAYING, THEME, TITLE_REST, BARS, VOLUME = 1, 2, 3, 4, 5, 6, 7, 8, 9
 MEDIA_REPORT, ACTION_BIT = 4, 8
+MENU_ITEM, MENU_COUNT, MENU_MAX = 10, 11, 15
+# The list pulled down from the strip: an executable that prints one entry per
+# line, "label<TAB>shell command". host/examples has one for cliamp's favorites.
+MENU_FILE = os.path.expanduser("~/.config/padline/menu")
+menu = []
 # What a double tap on the strip runs: a shell command, yours to write.
 ACTION_FILE = os.path.expanduser("~/.config/padline/double-tap")
 THEME_FILE = os.path.expanduser("~/.local/state/omarchy/current/theme/colors.toml")
@@ -111,14 +116,32 @@ def listen(source):
             return
         if not report:
             return
-        if len(report) > 1 and report[0] == MEDIA_REPORT and report[1] & ACTION_BIT:
+        if len(report) < 2 or report[0] != MEDIA_REPORT:
+            continue
+        command = ""
+        choice = report[1] >> 4  # the entry picked from the list, counted from 1
+        if 0 < choice <= len(menu):
+            command = menu[choice - 1][1]
+        elif report[1] & ACTION_BIT:
             try:
                 command = open(ACTION_FILE).read().strip()
             except OSError:
-                continue
-            if command:
-                subprocess.Popen(command, shell=True, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                pass
+        if command:
+            subprocess.Popen(command, shell=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def read_menu():
+    """The entries your menu program offers, as (label, command) pairs."""
+    if not os.access(MENU_FILE, os.X_OK):
+        return []
+    entries = []
+    for line in run(MENU_FILE).splitlines():
+        label, tab, command = line.partition("\t")
+        if tab and label.strip() and command.strip():
+            entries.append((label.strip(), command.strip()))
+    return entries[:MENU_MAX]
 
 
 def battery():
@@ -320,6 +343,11 @@ def main():
         if time.monotonic() - sent_all > 60:
             sent = {}
             sent_all = time.monotonic()
+            # The list is read again with each full resend, and sent whole.
+            menu[:] = read_menu()
+            for index, (label, _) in enumerate(menu):
+                send(MENU_ITEM, bytes([index]) + clip(label)[:MAX_TEXT - 1])
+            send(MENU_COUNT, bytes([len(menu)]))
         for field, text in fields.items():
             if sent.get(field) != text:
                 if not send(field, clip(text)):

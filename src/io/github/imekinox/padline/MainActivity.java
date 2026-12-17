@@ -285,7 +285,12 @@ public class MainActivity extends Activity {
             if (reportId != STATUS_REPORT_ID || data.length < 1) {
                 return;
             }
-            if (data[0] == PadView.FIELD_BARS) {
+            if (data[0] == PadView.FIELD_MENU_ITEM && data.length >= 2) {
+                // One entry of the pull-down list: its position, then its label.
+                pad.setMenuItem(data[1], new String(data, 2, data.length - 2, StandardCharsets.UTF_8));
+            } else if (data[0] == PadView.FIELD_MENU_COUNT && data.length >= 2) {
+                pad.setMenuCount(data[1]);
+            } else if (data[0] == PadView.FIELD_BARS) {
                 // The audio spectrum: one level per byte rather than text.
                 pad.setBars(Arrays.copyOfRange(data, 1, data.length));
             } else {
