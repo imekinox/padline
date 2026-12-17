@@ -4,6 +4,8 @@ Turn a spare Android phone into a Bluetooth multitouch touchpad for an [Omarchy]
 
 Padline is an independent project. It is not affiliated with or endorsed by Omarchy or 37signals.
 
+![Pinch and rotate in Bambu Studio from the phone](docs/showcase.gif)
+
 ![The strip and the spectrum](docs/strip.png)
 ![The pull-down list](docs/menu.png)
 
