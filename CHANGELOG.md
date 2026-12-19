@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 ### Added
 
 - See AI usage along the bottom right of the touchpad. Each thin meter shows the provider, limit window and percentage used. Meters turn yellow at 75% and red at 90%. When there are more than four limits, the next group appears after 12 seconds.
 - Padline reads the local records maintained by Omarchy’s Agents widget. It skips disabled providers and limits without percentages. It makes no additional requests to providers.
+- The [gesture guide](README.md#gestures) now covers all seven default Omarchy swipes, including moving the active window and toggling fullscreen.
 
 ### Updating
 

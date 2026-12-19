@@ -1,0 +1,34 @@
+name: Phone compatibility
+description: Share a working setup or report a phone that could not connect.
+title: "[Compatibility] "
+body:
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model and Android version
+      placeholder: Samsung Galaxy A05, Android 14
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Padline version and Linux desktop
+      placeholder: Padline 1.2.0, Omarchy with Hyprland
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Working
+        - Partially working
+        - Unable to connect
+        - Bluetooth HID device role unavailable
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What did you try?
+      description: Include pointer movement, three- and four-finger swipes and the status strip. Remove Bluetooth addresses and account details from any logs.
