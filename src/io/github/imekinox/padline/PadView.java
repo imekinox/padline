@@ -60,6 +60,10 @@ class PadView extends View {
     // The status strip the computer fills in, one field per report.
     static final int FIELD_WORKSPACE = 1, FIELD_BATTERY = 2, FIELD_TITLE = 3, FIELD_ARTIST = 4, FIELD_PLAYING = 5;
     static final int FIELD_THEME = 6, FIELD_TITLE_REST = 7, FIELD_BARS = 8, FIELD_VOLUME = 9;
+    private static final int USAGE_FIRST = 12, USAGE_ROWS = 4;
+    private final String[] usageLabels = new String[USAGE_ROWS];
+    private final String[] usageValues = new String[USAGE_ROWS];
+    private final int[] usagePercent = new int[USAGE_ROWS];
     private final String[] fields = { "", "", "", "", "", "", "", "", "", "" };
     private final SimpleDateFormat day = new SimpleDateFormat("d MMM", Locale.getDefault());
     // A tap on the strip waits this long for a second one before it plays or pauses.
@@ -397,12 +401,89 @@ class PadView extends View {
     }
 
     void setField(int field, String value) {
-        if (field > 0 && field < fields.length && !value.equals(fields[field])) {
+        if (field >= USAGE_FIRST && field < USAGE_FIRST + USAGE_ROWS) {
+            int row = field - USAGE_FIRST;
+            usageLabels[row] = null;
+            int space = value.indexOf(' ');
+            if (space > 0 && space < value.length() - 1) {
+                try {
+                    int percent = Integer.parseInt(value.substring(0, space));
+                    if (percent >= 0 && percent <= 100) {
+                        usagePercent[row] = percent;
+                        usageValues[row] = percent + "%";
+                        usageLabels[row] = value.substring(space + 1);
+                    }
+                } catch (NumberFormatException ignored) {
+                    // An incomplete report leaves this slot empty.
+                }
+            }
+            invalidate();
+        } else if (field > 0 && field < fields.length && !value.equals(fields[field])) {
             fields[field] = value;
             if (field == FIELD_THEME) {
                 applyTheme(value);
             }
             invalidate();
+        }
+    }
+
+    void clearUsage() {
+        java.util.Arrays.fill(usageLabels, null);
+        invalidate();
+    }
+
+    // Keep the meters on the phone battery's baseline, leaving the pad unobstructed.
+    private void drawUsage(Canvas canvas) {
+        int count = 0;
+        for (String label : usageLabels) {
+            if (label != null) count++;
+        }
+        if (count == 0) return;
+
+        float right = getWidth() - 24 * density;
+        float baseline = getHeight() - 14 * density;
+        float gap = 18 * density;
+        // Leave room on the left for the phone icon and a three-digit charge.
+        float slot = (right - 84 * density - gap * (count - 1)) / count;
+        paint(regular, dim, 11);
+        float valueWidth = text.measureText("100%");
+        float longest = 0;
+        for (String label : usageLabels) {
+            if (label != null) longest = Math.max(longest, text.measureText(label));
+        }
+        float available = slot - valueWidth - 12 * density;
+        float barWidth = Math.max(18 * density, Math.min(42 * density, available - longest));
+        float labelWidth = available - barWidth;
+        if (labelWidth <= 0) return;
+
+        text.setTextAlign(Paint.Align.RIGHT);
+        for (int i = USAGE_ROWS - 1; i >= 0; i--) {
+            String label = usageLabels[i];
+            if (label == null) continue;
+            int percent = usagePercent[i];
+            int color = percent >= 90 ? red : percent >= 75 ? yellow : accent;
+            text.setColor(blend(dim, bright, 0.35f));
+            canvas.drawText(usageValues[i], right, baseline, text);
+            right -= valueWidth + 6 * density;
+
+            float y = baseline - 4 * density;
+            float half = Math.max(0.5f, 0.75f * density);
+            fill.setColor(muted);
+            canvas.drawRect(right - barWidth, y - half, right, y + half, fill);
+            right -= barWidth;
+            if (percent > 0) {
+                fill.setColor(blend(dim, color, 0.75f));
+                canvas.drawRect(right, y - half, right + Math.max(1f, barWidth * percent / 100f),
+                    y + half, fill);
+            }
+
+            right -= 6 * density;
+            text.setColor(dim);
+            if (text.measureText(label) > labelWidth) {
+                label = TextUtils.ellipsize(label, text, labelWidth, TextUtils.TruncateAt.END).toString();
+            }
+            canvas.drawText(label, right, baseline, text);
+            right -= text.measureText(label) + gap;
         }
     }
 
@@ -419,6 +500,8 @@ class PadView extends View {
         if (drawSurface(canvas)) {
             postInvalidateOnAnimation();
         }
+
+        drawUsage(canvas);
 
         // Left: the workspace number on the accent colour, as the bar marks the active one.
         float left = margin;

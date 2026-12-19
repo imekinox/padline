@@ -6,9 +6,12 @@ its hidraw node: one report per field, [report id 3][field][UTF-8 text]. The
 app draws them in a strip above the trackpad. Fields are sent when they change
 and all again every minute, which also covers the app restarting.
 """
+from datetime import datetime
 import glob
 import json
+import math
 import os
+from pathlib import Path
 import socket
 import subprocess
 import threading
@@ -23,6 +26,9 @@ REPORT_ID = 3
 WORKSPACE, BATTERY, TITLE, ARTIST, PLAYING, THEME, TITLE_REST, BARS, VOLUME = 1, 2, 3, 4, 5, 6, 7, 8, 9
 MEDIA_REPORT, ACTION_BIT = 4, 8
 MENU_ITEM, MENU_COUNT, MENU_MAX = 10, 11, 15
+USAGE_FIRST, USAGE_ROWS = 12, 4
+SHELL_FILE = Path(os.getenv("XDG_CONFIG_HOME") or "~/.config").expanduser() / "omarchy/shell.json"
+USAGE_DIR = Path(os.getenv("XDG_STATE_HOME") or "~/.local/state").expanduser() / "omarchy/agents/usage"
 # The list pulled down from the strip: an executable that prints one entry per
 # line, "label<TAB>shell command". host/examples has one for cliamp's favorites.
 MENU_FILE = os.path.expanduser("~/.config/padline/menu")
@@ -240,6 +246,58 @@ def phone():
     return None
 
 
+def disabled_providers(shell_file):
+    try:
+        layout = json.loads(shell_file.read_text())["bar"]["layout"]
+        for section in layout.values():
+            for widget in section:
+                if isinstance(widget, dict) and widget.get("id") == "omarchy.agents":
+                    return {key for key, options in widget.get("providers", {}).items()
+                            if isinstance(options, dict) and options.get("enabled") is False}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return set()
+
+
+def usage_fields(directory=USAGE_DIR, shell_file=SHELL_FILE):
+    """One report per meter, with the percentage before the UTF-8 label."""
+    rows = []
+    now = time.time()
+    disabled = disabled_providers(shell_file)
+    for path in sorted(directory.glob("*.json")):
+        if path.stem in disabled:
+            continue
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or not isinstance(record.get("limits"), list):
+            continue
+        name = record.get("name") or path.stem
+        for limit in record["limits"]:
+            if not isinstance(limit, dict):
+                continue
+            fraction = limit.get("percent")
+            if type(fraction) not in (float, int) or not 0 <= fraction < math.inf:
+                continue
+            try:
+                if datetime.fromisoformat(limit.get("resetsAt", "")).timestamp() <= now:
+                    fraction = 0
+            except (ValueError, TypeError, OverflowError, OSError):
+                pass
+            label = limit.get("title") or limit.get("label") or ""
+            label = {"Weekly (7-day)": "7d", "Session (5-hour)": "5h",
+                     "5h window": "5h", "7d window": "7d", "Fable Weekly": "Fable 7d"}.get(str(label), label)
+            percent = int(min(1, fraction) * 100 + 0.5)
+            rows.append(f"{percent} {name} {label}".strip())
+
+    # Rotate extra pages and explicitly clear slots when a limit disappears.
+    pages = max(1, (len(rows) + USAGE_ROWS - 1) // USAGE_ROWS)
+    start = int(time.monotonic() // 12) % pages * USAGE_ROWS
+    page = rows[start:start + USAGE_ROWS]
+    return {USAGE_FIRST + i: page[i] if i < len(page) else "" for i in range(USAGE_ROWS)}
+
+
 def clip(text):
     encoded = text.encode()[:MAX_TEXT]
     return encoded.decode(errors="ignore").encode()
@@ -340,6 +398,7 @@ def main():
         title, title_rest = split(title)
         fields = {WORKSPACE: workspace(), BATTERY: battery(), TITLE_REST: title_rest, TITLE: title,
                   ARTIST: artist, PLAYING: playing, THEME: theme(), VOLUME: volume()}
+        fields.update(usage_fields())
         if time.monotonic() - sent_all > 60:
             sent = {}
             sent_all = time.monotonic()

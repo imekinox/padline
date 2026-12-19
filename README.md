@@ -4,6 +4,8 @@ Turn a spare Android phone into a Bluetooth multitouch touchpad for an [Omarchy]
 
 Padline is an independent project. It is not affiliated with or endorsed by Omarchy or 37signals.
 
+[Changelog](CHANGELOG.md)
+
 ![Pinch and rotate in Bambu Studio from the phone](docs/showcase.gif)
 
 ![The strip and the spectrum](docs/strip.png)
@@ -14,10 +16,13 @@ Padline is an independent project. It is not affiliated with or endorsed by Omar
 - **A real touchpad:** the phone tells the computer where each finger is, and Linux treats it like a laptop's touchpad. Pointer, scrolling, pinch, rotation and three- and four-finger swipes all come from the system, so they work wherever the laptop's own touchpad does.
 - **Haptic click:** a short vibration on every tap.
 - **Status strip:** the active workspace, what is playing, volume, the computer's battery, date and time, in your Omarchy theme's colors and font. Switch themes and the phone follows.
+- **AI usage:** a single row of thin meters along the bottom right shows the percentage used for each limit in Omarchy’s Agents widget. The bars turn yellow at 75% and red at 90%. More than four limits rotate in groups every 12 seconds. The whole surface still works as a touchpad.
 - **Music from the strip:** tap to play or pause, swipe for the next or previous track, pull down for a list of your own (cliamp's favorites, for one).
 - **Reactive surface:** a trail behind each finger, ripples where you tap, and the audio spectrum of what the computer is playing.
 
 Padline needs Linux on the computer. The strip, the theme and the spectrum come from the small service in this repo, which is written for Omarchy (Hyprland).
+
+The meters read local records from `$XDG_STATE_HOME/omarchy/agents/usage/` (normally `~/.local/state/omarchy/agents/usage/`). Omarchy refreshes them. Only the provider and limit labels and percentages go to the phone. Providers without percentage limits or disabled in the widget are skipped.
 
 ## Gestures
 
@@ -81,6 +86,16 @@ The script asks for `sudo` once, for a udev rule that lets your user write to th
    ```
 
    and then the two commands of step 3. It restarts Bluetooth, so other devices drop for a few seconds.
+
+### Updating from 1.1
+
+The AI meters need both the new app and the updated desktop service. [Build the APK](#build) with the same signing key as your installed version. Connect the phone over USB and run these commands from the repository.
+
+```bash
+adb install -r build/padline.apk
+install -Dm755 host/padline-status "$HOME/.local/bin/padline-status"
+systemctl --user restart padline-status.service
+```
 
 ### Updating from 1.0
 

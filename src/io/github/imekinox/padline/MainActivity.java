@@ -388,6 +388,7 @@ public class MainActivity extends Activity {
 
     private void setConnected(boolean now) {
         connected = now;
+        if (!now) pad.clearUsage();
         // A connected trackpad is mostly black; the brightness only has to make the
         // strip readable.
         setBrightness(now ? prefs.getInt("brightness", BRIGHTNESS) / 100f : IDLE_BRIGHTNESS);
